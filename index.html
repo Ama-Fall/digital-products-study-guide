@@ -129,9 +129,10 @@ nav .dot{height:4px;width:24px;border-radius:999px;background:transparent}nav bu
 @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}.rise{animation:rise .45s ease both}
 @keyframes sheet{from{transform:translateY(100%)}to{transform:none}}
 @media(prefers-reduced-motion:reduce){.rise,.sheet{animation:none}html{scroll-behavior:auto}}
+.sound-toggle{margin-left:auto;flex:0 0 auto;min-height:40px;padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text);font-size:13px;font-weight:700;cursor:pointer}.sound-toggle[aria-pressed="false"]{color:var(--dim);opacity:.75}
 </style>
 </head>
-<body><header data-site-logo style="background:#100b1c;color:#f3ecff;border-bottom:1px solid #4fd8c433;font-family:system-ui,-apple-system,Segoe UI,sans-serif;position:relative;z-index:20"><div style="max-width:768px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px"><img src="logo.svg" alt="Digital Products Study Guide logo" width="48" height="48" style="width:48px;height:48px;border-radius:11px;display:block;flex:0 0 auto;box-shadow:0 6px 18px #0008"><div style="min-width:0"><div style="font-weight:800;font-size:16px;line-height:1.15;letter-spacing:-.01em">Digital Products Study Guide</div><div style="color:#4fd8c4;font-size:10px;font-weight:700;letter-spacing:.18em;margin-top:3px">PATHWAY B</div></div></div></header>
+<body><header data-site-logo style="background:#100b1c;color:#f3ecff;border-bottom:1px solid #4fd8c433;font-family:system-ui,-apple-system,Segoe UI,sans-serif;position:relative;z-index:20"><div style="max-width:768px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px"><img src="logo.svg" alt="Digital Products Study Guide logo" width="48" height="48" style="width:48px;height:48px;border-radius:11px;display:block;flex:0 0 auto;box-shadow:0 6px 18px #0008"><div style="min-width:0"><div style="font-weight:800;font-size:16px;line-height:1.15;letter-spacing:-.01em">Digital Products Study Guide</div><div style="color:#4fd8c4;font-size:10px;font-weight:700;letter-spacing:.18em;margin-top:3px">PATHWAY B</div></div><button type="button" id="sound-toggle" class="sound-toggle" aria-pressed="true" aria-label="Sound on. Tap to mute">Sound on</button></div></header>
 <main id="app"></main>
 <nav aria-label="Study guide sections" id="nav"></nav>
 <div id="defroot"></div>
@@ -796,6 +797,7 @@ function saveProgress(){
 }
 var savedProgress=loadProgress();
 var state={tab:"study",moduleId:null,practiceSet:null,quiz:null,filter:"all",cardIndex:0,flipped:false,price:"12",sales:"100",channel:"gumroad",correct:savedProgress.correct,known:savedProgress.known};
+var tabScroll={}; /* per-tab scroll, so Practice/Flashcards return to the exact place */
 function correctCount(){return QUESTIONS.filter(function(q){return state.correct[q.id]}).length}
 function knownCount(){return CARDS.filter(function(c){return state.known[c.id]}).length}
 function modQs(id){return QUESTIONS.filter(function(q){return q.m===id})}
@@ -909,18 +911,65 @@ function startPractice(set){
  var qs=set==="all"?QUESTIONS.slice():set==="open"?QUESTIONS.filter(function(q){return !state.correct[q.id]}):modQs(set);
  state.practiceSet=set;state.quiz={questions:qs,index:0,picked:null,right:0};state.tab="practice";window.scrollTo(0,0);render();
 }
+/* Sound effects: small synthesized Web Audio cues, no audio files.
+   Correct is a short bright two-note, wrong a soft low tone, and
+   finishing a round a small arpeggio. The AudioContext is created
+   only inside a click handler, so nothing ever autoplays; if Web
+   Audio or storage is unavailable every cue is a quiet no-op. */
+var SOUND_KEY="digital-products-study-guide-sound-v1";
+var soundOn=true;
+try{soundOn=window.localStorage.getItem(SOUND_KEY)!=="off";}catch(e){}
+var soundCtx=null;
+function updateSoundToggle(){
+ var b=document.getElementById("sound-toggle"); if(!b)return;
+ b.textContent=soundOn?"Sound on":"Sound off";
+ b.setAttribute("aria-pressed",soundOn?"true":"false");
+ b.setAttribute("aria-label",soundOn?"Sound on. Tap to mute":"Sound off. Tap to unmute");
+}
+function playSound(kind,delay){
+ if(!soundOn)return;
+ try{
+  var AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+  if(!soundCtx)soundCtx=new AC();
+  if(soundCtx.state==="suspended"&&soundCtx.resume){var p=soundCtx.resume(); if(p&&p.catch)p.catch(function(){});}
+  var notes=kind==="correct"?[[659.25,0,.12],[987.77,.09,.18]]
+    :kind==="wrong"?[[196,0,.22]]
+    :kind==="finish"?[[523.25,0,.14],[659.25,.09,.14],[783.99,.18,.14],[1046.5,.27,.24]]:null;
+  if(!notes)return;
+  var peak=kind==="wrong"?.09:kind==="finish"?.11:.13;
+  var t0=soundCtx.currentTime+(delay||0);
+  notes.forEach(function(n){
+   var t=t0+n[1],osc=soundCtx.createOscillator(),gain=soundCtx.createGain();
+   osc.type=kind==="wrong"?"sine":"triangle";
+   osc.frequency.value=n[0];
+   gain.gain.setValueAtTime(.0001,t);
+   gain.gain.exponentialRampToValueAtTime(peak,t+.015);
+   gain.gain.exponentialRampToValueAtTime(.0001,t+n[2]);
+   osc.connect(gain); gain.connect(soundCtx.destination);
+   osc.start(t); osc.stop(t+n[2]+.02);
+  });
+ }catch(e){}
+}
+var soundToggle=document.getElementById("sound-toggle");
+if(soundToggle)soundToggle.addEventListener("click",function(){
+ soundOn=!soundOn;
+ try{window.localStorage.setItem(SOUND_KEY,soundOn?"on":"off");}catch(e){}
+ updateSoundToggle();
+});
+updateSoundToggle();
+
 document.addEventListener("click",function(e){
  var term=e.target.closest(".def-term");if(term){e.stopPropagation();e.preventDefault();openDef(term.dataset.term);return}
  var b=e.target.closest("[data-action]");if(!b||b.disabled)return;
  var a=b.dataset.action;
  if(a==="closedef")document.getElementById("defroot").innerHTML="";
- else if(a==="tab"){state.tab=b.dataset.tab;if(state.tab!=="study")state.moduleId=null;window.scrollTo(0,0);render()}
+ else if(a==="tab"){tabScroll[state.tab]=window.scrollY;state.tab=b.dataset.tab;if(state.tab!=="study")state.moduleId=null;render();window.scrollTo(0,(state.tab==="practice"||state.tab==="cards")?(tabScroll[state.tab]||0):0)}
  else if(a==="module"){state.moduleId=b.dataset.id;state.tab="study";window.scrollTo(0,0);render()}
  else if(a==="modules"){state.moduleId=null;render()}
  else if(a==="practice")startPractice(b.dataset.set);
  else if(a==="sets"){state.quiz=null;render()}
- else if(a==="answer"){var z=state.quiz,q=z.questions[z.index];if(z.picked!==null)return;z.picked=Number(b.dataset.i);if(z.picked===q.a){z.right++;state.correct[q.id]=true}else if(!state.correct[q.id])state.correct[q.id]=false;saveProgress();render()}
- else if(a==="next"){state.quiz.index++;state.quiz.picked=null;window.scrollTo(0,0);render()}
+ else if(a==="answer"){var z=state.quiz,q=z.questions[z.index];if(z.picked!==null)return;z.picked=Number(b.dataset.i);if(z.picked===q.a){z.right++;state.correct[q.id]=true}else if(!state.correct[q.id])state.correct[q.id]=false;playSound(z.picked===q.a?"correct":"wrong");saveProgress();render()}
+ else if(a==="next"){if(!state.quiz||state.quiz.index>=state.quiz.questions.length)return;state.quiz.index++;state.quiz.picked=null;if(state.quiz.index===state.quiz.questions.length)playSound("finish");window.scrollTo(0,0);render()}
  else if(a==="again"){state.quiz.index=0;state.quiz.picked=null;state.quiz.right=0;render()}
  else if(a==="flip"){state.flipped=!state.flipped;render()}
  else if(a==="known"||a==="cardmove"){var d=deck();if(!d.length)return;var idx=Math.min(state.cardIndex,d.length-1);
